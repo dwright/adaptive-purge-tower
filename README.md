@@ -3,8 +3,8 @@
 An OrcaSlicer 2.5+ slicing-pipeline plugin that sends filament-change flush into
 objects on your plate instead of down the printer's waste chute.
 
-Status: experimental. It has been tested offline (pytest) and on a handful of
-real OrcaSlicer 2.5.3 slices for a Bambu Lab A1 with an AMS. It has not yet
+Status: 0.1.0 (pre-1.0, experimental). It has been tested offline (pytest)
+and on a handful of real OrcaSlicer 2.5.3 slices for a Bambu Lab A1 with an AMS. It has not yet
 been validated by printing real production plates. Review the Preview tab
 before you print anything.
 
@@ -68,10 +68,13 @@ leaves the G-code unchanged and tells you why.
 
 ## Installing
 
-1. In OrcaSlicer 2.5+, open **File > Plugins > Install local plugin**.
-2. Choose the single file `adaptive_purge_tower.py` from this repository.
-   It is a generated bundle of everything under `core/` and has no other
-   dependencies.
+1. Download `adaptive_purge_tower.py` from the [latest GitHub release](
+   https://github.com/dwright/adaptive-purge-tower/releases), or use the
+   file in this repository's root (built from source with
+   `python build_plugin.py`). It is a generated bundle of everything under
+   `core/` and has no other dependencies.
+2. In OrcaSlicer 2.5+, open **File > Plugins > Install local plugin** and
+   choose that file.
 3. Make sure the plugin is activated in the Plugins window.
 4. In your process preset go to **Others** (Advanced mode, scroll to the
    bottom), find **Slicing Pipeline Plugin**, and select **Adaptive Purge

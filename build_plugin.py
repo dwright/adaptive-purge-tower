@@ -75,7 +75,8 @@ def _clean_entrypoint_body(body: list[str]) -> list[str]:
     return [line for line in body if not SYS_PATH_RE.search(line)]
 
 
-def build() -> Path:
+def build_text() -> str:
+    """Concatenate the plugin sources and return the bundle text."""
     stdlib_imports: set[str] = set()
     pep723: list[str] = []
     module_bodies: list[tuple[str, list[str]]] = []
@@ -99,9 +100,13 @@ def build() -> Path:
         output += ["", "", f"# ==== {module_name} ====", ""]
         output += body
     output.append("")
-    DIST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DIST_PATH.write_text("\n".join(output), encoding="utf-8")
-    return DIST_PATH
+    return "\n".join(output)
+
+
+def build(path: Path = DIST_PATH) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(build_text(), encoding="utf-8")
+    return path
 
 
 if __name__ == "__main__":
