@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+
+# Real slices and project files contain personal paths and printer settings
+*.3mf
+*.gcode
+!tests/fixtures/*.gcode
+.install_state.json
+
+# AI agent rules, skills and editor config
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.devin/
+.windsurf/
+.cursor/
+.cursorrules
+.claude/
+.agents/
+.codeium/
+.github/copilot-instructions.md
