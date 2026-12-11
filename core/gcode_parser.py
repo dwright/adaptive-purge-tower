@@ -40,6 +40,8 @@ FEATURE_RE = re.compile(r"^; ?(?:FEATURE|TYPE)\s*:\s*(.+?)\s*$")
 WALL_FEATURES = ("Outer wall", "Inner wall", "Overhang wall")
 LOOP_CLOSE_TOLERANCE_MM = 0.35
 MIN_INTERIOR_AREA_MM2 = 4.0
+MIN_LOOP_SEGMENTS = 3
+WALL_STEP_MIN_AREA_RATIO = 0.2
 WALL_CHAIN_GAP_FACTOR = 2.0
 
 M82_ABSOLUTE_E = "M82"
@@ -451,6 +453,66 @@ def object_infill_volume_mm3(
     return config.e_to_mm3(e_mm)
 
 
+def _infill_boundary_loops(
+    loops: list[list[tuple[float, float]]], config: TowerConfig
+) -> list[list[tuple[float, float]]]:
+    """Material-side wall loop of every wall chain, inset into the material.
+
+    Nested loops of the same winding within ``WALL_CHAIN_GAP_FACTOR`` line
+    widths form one chain; separate islands never share a chain.  Walls of one boundary share a winding and a hole
+    winds opposite to the contour around it, so a close-by cavity wall
+    never joins the outer chain.  The largest loop sets the contour
+    winding: contour chains keep their innermost wall loop (shrunk), hole chains
+    keep their largest loop (grown), so the region never covers hole
+    walls or the cavity.
+    """
+    chain_gap = config.line_width * WALL_CHAIN_GAP_FACTOR
+    half_width = config.line_width / 2.0
+    areas = [shoelace_area(loop) for loop in loops]
+    contour_positive = areas[max(range(len(loops)), key=lambda i: abs(areas[i]))] > 0.0
+    chain_of = list(range(len(loops)))
+
+    def _root(index: int) -> int:
+        while chain_of[index] != index:
+            chain_of[index] = chain_of[chain_of[index]]
+            index = chain_of[index]
+        return index
+
+    for first in range(len(loops)):
+        for second in range(first + 1, len(loops)):
+            if (
+                (areas[first] > 0.0) == (areas[second] > 0.0)
+                and _root(first) != _root(second)
+                and (
+                    point_in_polygon(*loops[first][0], loops[second])
+                    or point_in_polygon(*loops[second][0], loops[first])
+                )
+                and min(
+                    polygon_distance(loops[first], loops[second]),
+                    polygon_distance(loops[second], loops[first]),
+                ) <= chain_gap
+            ):
+                chain_of[_root(second)] = _root(first)
+    chains: dict[int, list[int]] = {}
+    for index in range(len(loops)):
+        chains.setdefault(_root(index), []).append(index)
+    boundary: list[list[tuple[float, float]]] = []
+    for members in chains.values():
+        is_contour = (areas[members[0]] > 0.0) == contour_positive
+        by_area = sorted(members, key=lambda i: -abs(areas[i]))
+        pick = by_area[0]
+        if is_contour:
+            for index in by_area[1:]:
+                if (
+                    abs(areas[index]) >= WALL_STEP_MIN_AREA_RATIO * abs(areas[pick])
+                    and point_in_polygon(*loops[index][0], loops[pick])
+                ):
+                    pick = index
+        distance = half_width if is_contour else -half_width
+        boundary.append(inset_polygon(loops[pick], distance))
+    return boundary
+
+
 def build_footprint(
     document: GcodeDocument,
     layer: Layer,
@@ -459,14 +521,12 @@ def build_footprint(
 ) -> ObjectFootprint | None:
     """Reconstruct the flush objects' interior region for one layer.
 
-    Wall loops come from consecutive extrusion runs under ``Outer wall``
-    and ``Inner wall`` features inside flush-object marker blocks.  The
-    innermost wall loop of each boundary is selected by wall-chain
-    adjacency: a loop is a "wall child" of the smallest loop containing it
-    when their spacing is within ``WALL_CHAIN_GAP_FACTOR`` line widths
-    (concentric walls) rather than an interior gap (hole walls etc.).
-    Loops with no wall child are the innermost; the interior is the
-    even-odd region over those loops shrunk by half a line width.
+    Wall loops come from consecutive extrusion runs under ``Outer wall``,
+    ``Inner wall`` and ``Overhang wall`` features of the object; a loop
+    may be interrupted by travel or toolchange moves but not by another
+    extrusion of the same object.  ``_infill_boundary_loops`` then picks
+    the material-side wall of each contour and hole chain, and the
+    interior is the even-odd region over those loops.
     """
     runs: list[list[ExtrusionSegment]] = []
     current_run: list[ExtrusionSegment] | None = None
@@ -482,17 +542,24 @@ def build_footprint(
             and feature in WALL_FEATURES
         )
         if not is_wall_extrusion:
-            # Comment lines (e.g. a FEATURE switch from "Outer wall" to
-            # "Overhang wall" mid-loop) do not break a run; real moves
-            # and non-wall extrusions do.
-            if segment is not None or not stripped.startswith(";"):
+            if (
+                segment is not None
+                and owner is not None
+                and owner[:2] == object_key
+            ):
                 current_run = None
             continue
         if current_run is not None:
             last = current_run[-1]
+            first = current_run[0]
             if (
                 math.hypot(segment.x0 - last.x1, segment.y0 - last.y1)
                 > LOOP_CLOSE_TOLERANCE_MM
+                or (
+                    len(current_run) >= MIN_LOOP_SEGMENTS
+                    and math.hypot(last.x1 - first.x0, last.y1 - first.y0)
+                    <= LOOP_CLOSE_TOLERANCE_MM
+                )
             ):
                 current_run = None
         if current_run is None:
@@ -519,23 +586,7 @@ def build_footprint(
         loops.append(loop)
     if not loops:
         return None
-    chain_gap = config.line_width * WALL_CHAIN_GAP_FACTOR
-    innermost: list[list[tuple[float, float]]] = []
-    for loop in loops:
-        has_wall_child = False
-        for other in loops:
-            if other is loop:
-                continue
-            if point_in_polygon(other[0][0], other[0][1], loop) is False:
-                continue
-            if polygon_distance(other, loop) <= chain_gap:
-                has_wall_child = True
-                break
-        if not has_wall_child:
-            innermost.append(loop)
-    shrunk = [
-        inset_polygon(loop, config.line_width / 2.0) for loop in innermost
-    ]
+    shrunk = _infill_boundary_loops(loops, config)
     footprint = ObjectFootprint(object_keys=[object_key], loops=shrunk)
     if footprint.interior_area() < MIN_INTERIOR_AREA_MM2:
         return None

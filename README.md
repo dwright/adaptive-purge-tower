@@ -3,7 +3,7 @@
 An OrcaSlicer 2.5+ slicing-pipeline plugin that sends filament-change flush into
 objects on your plate instead of down the printer's waste chute.
 
-Status: 0.1.0 (pre-1.0, experimental). It has been tested offline (pytest)
+Status: 0.1.1 (pre-1.0, experimental). It has been tested offline (pytest)
 and on a handful of real OrcaSlicer 2.5.3 slices for a Bambu Lab A1 with an AMS. It has not yet
 been validated by printing real production plates. Review the Preview tab
 before you print anything.

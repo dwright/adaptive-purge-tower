@@ -73,7 +73,7 @@ def _transform_box_mode(document, text, config, dialect):
         demands = dialect.layer_demands(document, config)
         plans = plan_layers(document, demands, config, interior_areas={})
         build_report(document.lines, plans, summary, config)
-        return text, summary
+        return _join_with_report(document.lines, summary), summary
     demands = dialect.layer_demands(document, config)
     plans = plan_layers(document, demands, config)
     lines = list(document.lines)
@@ -103,10 +103,7 @@ def _transform_box_mode(document, text, config, dialect):
         )
         _accumulate(summary, layer.index, plan)
     build_report(document.lines, plans, summary, config)
-    lines[report_insert_index(lines):report_insert_index(lines)] = (
-        summary.report_lines
-    )
-    return "\n".join(lines) + "\n", summary
+    return _join_with_report(lines, summary), summary
 
 
 def _transform_object_mode(document, marked, config, dialect):
@@ -222,10 +219,15 @@ def _transform_object_mode(document, marked, config, dialect):
                 )
             )
     build_report(document.lines, plans, summary, config)
+    return _join_with_report(lines, summary), summary
+
+
+def _join_with_report(lines, summary) -> str:
+    lines = list(lines)
     lines[report_insert_index(lines):report_insert_index(lines)] = (
         summary.report_lines
     )
-    return "\n".join(lines) + "\n", summary
+    return "\n".join(lines) + "\n"
 
 
 def _divert_or_copy(document, layer, plan, config, dialect):

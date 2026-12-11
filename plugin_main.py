@@ -4,7 +4,7 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Adaptive Purge Tower"
-# version = "0.1.0"
+# version = "0.1.1"
 # description = "Adaptive-density purge tower that diverts toolchange flush into an on-bed tower."
 # ///
 

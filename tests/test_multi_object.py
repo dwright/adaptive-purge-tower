@@ -8,7 +8,7 @@ import re
 import pytest
 from pathlib import Path
 
-from core.config import TowerConfig, MODE_OBJECT
+from core.config import TowerConfig, MODE_NONE, MODE_OBJECT
 from core.dialects.bambu_ams import BambuAMSDialect
 from core.emitter import END_COMMENT, FEATURE_COMMENT, sum_extrusion_e
 from core.gcode_parser import parse_gcode
@@ -477,3 +477,39 @@ def test_unmarked_object_untouched():
     # no emitted plugin extrusion inside the unmarked object's XY range
     block = "\n".join(_block_lines(new_text)[0])
     assert "X100." not in block and "X11" not in block
+
+
+def _full_bed_gcode() -> str:
+    lines = [
+        "M83",
+        "; CHANGE_LAYER",
+        "; Z_HEIGHT:0.2",
+        "; LAYER_HEIGHT:0.2",
+        "; printing object Big id:0 copy 0",
+        "; FEATURE: Outer wall",
+        *_square(0.0, 0.0, 256.0, 256.0),
+        "; stop printing object Big id:0 copy 0",
+        "; FLUSH_START",
+        "G1 E50.0 F600",
+        "; FLUSH_END",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_report_emitted_when_tower_cannot_be_placed():
+    config = TowerConfig(layer_height=0.2)
+    text = _full_bed_gcode()
+    new_text, summary = transform_text(text, config, BambuAMSDialect())
+    assert summary.mode == MODE_NONE
+    assert not summary.placed
+    lines = new_text.split("\n")
+    assert REPORT_TITLE in lines
+    block = "\n".join(lines[lines.index(REPORT_TITLE):])
+    assert "flush demand:" in block
+    assert "recommendation" in block
+    assert "+1 object" in block
+    # toolpaths unchanged apart from the inserted report block
+    without_report = new_text.replace(
+        "\n".join(summary.report_lines) + "\n", "", 1
+    )
+    assert without_report == text

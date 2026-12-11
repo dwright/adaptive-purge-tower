@@ -38,6 +38,34 @@ Notes from design discussions. Nothing here is committed to; items marked
   absorbs from the configured purge volume, using a real non-Bambu G-code.
 - **Better recommendation sizing.** Account for a new object's own infill when
   it is not empty, and take colour-pattern boundary layers into account.
+  - **Tight height, not rounded.** The recommended height is rounded up to the
+    next 5 mm. A real report said `23 x 23 x 15 mm` when the last layer that
+    needed capacity was Z = 11.34, so `23 x 23 x 11.34 mm` removes the same
+    waste. Report the exact height of the highest layer the object must reach
+    (optionally rounded up to the next layer, not to 5 mm).
+  - **Skin layers, today.** The same report sized the object for Z = 0.54, a
+    layer where the existing objects have zero capacity because they are
+    printing bottom skin. The plugin currently only adds infill on top of what
+    a layer already prints, so a new object has no room at its own bottom and
+    top skin layers either (see the next two items).
+  - **Why does Orca leave flush at skin layers? (investigate first.)** Order
+    of events: Orca does all of its own flushing first. For each swap it marks
+    whole infill blocks of objects with "Flush into this object" (the `(flush)`
+    objects) and prints them with the incoming filament, subtracting each
+    block's volume from the flush owed (`WipingExtrusions` in Orca's source).
+    Whatever it could not place stays in the G-code as chute flush. The plugin
+    only sees that remainder and adds extra lines to the marked objects. With
+    the option on, every infill role is eligible in Orca, including top and
+    bottom skin (`is_overriddable`). Yet 100 mm3 was left at Z = 0.54, where
+    the plugin finds zero capacity. Not yet known why Orca left it (candidates:
+    extruder-order rules on that layer, blocks too small, first-layer
+    handling). Find out before designing anything. Do not reimplement Orca's
+    reordering in post-processing.
+    Mixed colours on the bottom and top faces of skin used this way would be
+    visible on `(infill)` products.
+  - **Sizing should know skin exists.** Until the item above is understood,
+    exclude layers where capacity is zero because of skin from the sizing and
+    report their leftover separately.
 - **Optimise for ROI, not only waste.** Cost model covers material, machine
   time, labour (setup, cleanup, clog recovery) and the value of heavier or
   higher-quality product. Compare chute versus plate time on real plates.

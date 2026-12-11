@@ -295,7 +295,11 @@ def test_no_space_returns_unchanged_with_warning():
     new_text, summary = transform_text(text, config, BambuAMSDialect())
     assert summary.mode == MODE_NONE
     assert not summary.placed
-    assert new_text == text
+    assert summary.report_lines
+    without_report = new_text.replace(
+        "\n".join(summary.report_lines) + "\n", "", 1
+    )
+    assert without_report == text
     assert summary.warnings
 
 
@@ -452,3 +456,133 @@ def test_skin_layer_has_zero_capacity():
         summary.total_demand_mm3, rel=0.01
     )
     assert "; FEATURE: Adaptive Purge Tower" not in new_text
+
+
+def _hollow_object_gcode() -> str:
+    from tests.test_multi_object import _square
+
+    def _ccw(min_x, min_y, max_x, max_y):
+        return _square(min_x, min_y, max_x, max_y)
+
+    def _cw(min_x, min_y, max_x, max_y):
+        return [
+            f"G1 X{min_x} Y{min_y} F18000",
+            f"G1 X{min_x} Y{max_y} E0.5 F2000",
+            f"G1 X{max_x} Y{max_y} E0.5 F2000",
+            f"G1 X{max_x} Y{min_y} E0.5 F2000",
+            f"G1 X{min_x} Y{min_y} E0.5 F2000",
+        ]
+
+    split_outer = [
+        "G1 X0 Y0 F18000",
+        "G1 X20 Y0 E0.5 F2000",
+        "G1 X20 Y10 E0.5 F2000",
+        "G1 X50 Y50 F18000",
+        "G1 X20 Y10 F18000",
+        "G1 X20 Y20 E0.5 F2000",
+        "G1 X0 Y20 E0.5 F2000",
+        "G1 X0 Y0 E0.5 F2000",
+    ]
+    lines = [
+        "M83",
+        "; CHANGE_LAYER",
+        "; Z_HEIGHT:0.2",
+        "; LAYER_HEIGHT:0.2",
+        "; printing object Bowl (flush) id:0 copy 0",
+        "; FEATURE: Outer wall",
+        *split_outer,
+        "; FEATURE: Inner wall",
+        *_ccw(0.45, 0.45, 19.55, 19.55),
+        "; FEATURE: Outer wall",
+        *_cw(8.0, 8.0, 12.0, 12.0),
+        "; FEATURE: Inner wall",
+        *_cw(7.55, 7.55, 12.45, 12.45),
+        "; stop printing object Bowl (flush) id:0 copy 0",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_hollow_object_footprint_excludes_cavity():
+    config = TowerConfig()
+    document = parse_gcode(_hollow_object_gcode(), config)
+    footprint = build_footprint(document, document.layers[0], (0, 0), config)
+    assert footprint is not None
+    assert footprint.contains(3.0, 3.0)
+    assert not footprint.contains(10.0, 10.0)
+    assert not footprint.contains(7.8, 10.0)
+
+
+def _cw_square_lines(min_x, min_y, max_x, max_y):
+    return [
+        f"G1 X{min_x} Y{min_y} {TRAVEL_FEED}",
+        f"G1 X{min_x} Y{max_y} E{SEGMENT_E} F2000",
+        f"G1 X{max_x} Y{max_y} E{SEGMENT_E} F2000",
+        f"G1 X{max_x} Y{min_y} E{SEGMENT_E} F2000",
+        f"G1 X{min_x} Y{min_y} E{SEGMENT_E} F2000",
+    ]
+
+
+def _close_cavity_gcode() -> str:
+    return _object_gcode([
+        ("Outer wall", _square_lines(0.0, 0.0, 20.0, 20.0)),
+        ("Inner wall", _square_lines(0.62, 0.62, 19.38, 19.38)),
+        ("Outer wall", _cw_square_lines(1.4, 1.4, 18.6, 18.6)),
+        ("Inner wall", _cw_square_lines(2.02, 2.02, 17.98, 17.98)),
+    ], object_name="Bowl (flush)").replace("Cube (flush)", "Bowl (flush)")
+
+
+def test_close_cavity_wall_is_not_part_of_outer_chain():
+    config = TowerConfig()
+    document = parse_gcode(_close_cavity_gcode(), config)
+    footprint = build_footprint(document, document.layers[0], (0, 0), config)
+    assert footprint is not None
+    assert not footprint.contains(10.0, 10.0)
+    assert footprint.interior_area() < 40.0
+
+
+def test_infill_segments_stay_out_of_close_cavity():
+    from core.emitter import _object_scanline_segments
+
+    config = TowerConfig()
+    document = parse_gcode(_close_cavity_gcode(), config)
+    footprint = build_footprint(document, document.layers[0], (0, 0), config)
+    assert footprint is not None
+    for layer_index in (0, 1):
+        for start, end in _object_scanline_segments(
+            footprint, 20.0, layer_index, config
+        ):
+            middle_x = (start[0] + end[0]) / 2.0
+            middle_y = (start[1] + end[1]) / 2.0
+            assert not (2.0 < middle_x < 18.0 and 2.0 < middle_y < 18.0)
+
+
+def test_wall_run_is_not_joined_across_same_object_infill():
+    text = _object_gcode([
+        ("Outer wall", [
+            "G1 X10.0 Y10.0 F18000",
+            "G1 X30.0 Y10.0 E0.5 F2000",
+            "G1 X30.0 Y20.0 E0.5 F2000",
+        ]),
+        ("Sparse infill", [
+            "G1 X25.0 Y20.0 E0.5 F2000",
+            "G1 X30.0 Y20.0 E0.5 F2000",
+        ]),
+        ("Outer wall", [
+            "G1 X30.0 Y30.0 E0.5 F2000",
+            "G1 X10.0 Y30.0 E0.5 F2000",
+            "G1 X10.0 Y10.0 E0.5 F2000",
+        ]),
+    ])
+    assert _footprint_for(text) is None
+
+
+def test_separate_nearby_islands_both_keep_footprint():
+    gap = 0.8
+    text = _object_gcode([
+        ("Outer wall", _square_lines(0.0, 0.0, 10.0, 10.0)),
+        ("Outer wall", _square_lines(10.0 + gap, 0.0, 20.0 + gap, 10.0)),
+    ])
+    footprint = _footprint_for(text)
+    assert footprint is not None
+    assert footprint.contains(5.0, 5.0)
+    assert footprint.contains(15.0 + gap, 5.0)
